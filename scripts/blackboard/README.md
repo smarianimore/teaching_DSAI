@@ -58,6 +58,36 @@ Use `asyncio.wait_for` for an async timeout. Cancelling a waiting task does not
 consume a tuple. Neither implementation promises distributed persistence or
 fair scheduling.
 
+## Sequential producer-consumer agents
+
+`sequential_agents.py` shows one producer handing a task through three separate
+asyncio agent tasks. Each agent consumes only its own task from the tuple space,
+performs one subtask, and produces the next agent's input; the last agent
+produces the final result. This creates a sequential dependency without the
+producer calling the agents directly. The agents are asyncio tasks in one
+process, not separate processes or external services.
+
+Choose the order in which the initial producer and three consumer agents join
+with `--join-order`. Give each participant exactly once. Each participant runs
+until it waits or finishes before the next one joins. If a consumer joins
+before its input exists, `in_` suspends it; if a producer publishes first, the
+tuple remains in the space until its consumer joins. The middle agents are
+consumers of one subtask and producers of the next. In every case the subtasks
+complete in the order agent-1, agent-2, agent-3.
+
+Run these scenarios from the repository root:
+
+```sh
+# Producer before consumers (also the default):
+python scripts/blackboard/sequential_agents.py
+
+# Consumers before producer:
+python scripts/blackboard/sequential_agents.py --join-order agent-1 agent-2 agent-3 producer
+
+# Consumers join in reverse subtask order:
+python scripts/blackboard/sequential_agents.py --join-order agent-3 agent-2 producer agent-1
+```
+
 ## Dining philosophers
 
 Philosophers sit around a table, each needing both adjacent chopsticks to eat.
@@ -101,9 +131,3 @@ python scripts/blackboard/dining.py --scenario success --philosophers 4 --meals 
 The GUI shows each philosopher's state and meal count, and the owner of each
 chopstick. Event messages reflect actions asynchronously, so the display can
 briefly lag behind the processes. Close the window to stop a run.
-
-Run the automated checks from the repository root with:
-
-```sh
-python -m unittest discover -s scripts/blackboard -p 'test_*.py'
-```
