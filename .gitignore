@@ -13,3 +13,4 @@ scripts/prediction/wine_dt_plt.pdf
 scripts/regression/Figure_1.png
 scripts/regression/Figure_2.png
 scripts/tutorial_figures/scripts/Logistics_EDA_Example/outputs/
+**/__pycache__/
