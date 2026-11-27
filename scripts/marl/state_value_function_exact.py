@@ -4,6 +4,10 @@ Step-by-step visual explanation of the state-value function (Bellman expectation
 
     V^pi(s) = sum_a pi(a|s) * sum_s' P(s'|s,a) * [ R(s,a,s') + gamma * V^pi(s') ]
 
+The example is acyclic, so values can be computed backwards from the terminal
+state. Cyclic MDPs instead require solving coupled equations or iterative
+policy evaluation.
+
 What you see
   * left  : the graph of a small MDP (states = circles, actions = small squares,
             probabilistic transitions labelled with probability p and reward r)
@@ -13,12 +17,17 @@ What you see
             (keyboard: <- / -> arrows, Home)
 
 Requirements:  pip install matplotlib
-Run         :  python bellman_value_function.py
+Run         :  python scripts/marl/state_value_function_exact.py
 """
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, FancyArrowPatch, Rectangle
 from matplotlib.widgets import Button
+
+if __package__:
+    from .bellman_chain import BellmanChain
+else:
+    from bellman_chain import BellmanChain
 
 # --------------------------------------------------------------------------- #
 # 1. The MDP (edit freely: everything on screen is derived from these tables)  #
@@ -47,23 +56,13 @@ ACTION_POS = {("A", "a1"): (1.9, 1.2), ("A", "a2"): (1.9, -1.3)}
 ACT_TEX = {"a1": "a_1", "a2": "a_2", "go": "a"}
 
 # --------------------------------------------------------------------------- #
-# 2. Ground truth: iterative policy evaluation                                 #
+# 2. Backward evaluation (this example is acyclic)                             #
 # --------------------------------------------------------------------------- #
-def q_value(s, a, V):
-    return sum(p * (r + GAMMA * V[sp]) for sp, p, r in T[(s, a)])
-
-
-def evaluate_policy():
-    V = {s: 0.0 for s in STATES}
-    for _ in range(2000):
-        V = {s: 0.0 if s in TERMINAL else
-             sum(PI[s][a] * q_value(s, a, V) for a in PI[s]) for s in STATES}
-    return V
-
-
-V = evaluate_policy()
+chain = BellmanChain(T, PI, TERMINAL, GAMMA)
+chain.state_value(FOCUS)
+V = chain.values
 ACTS = list(PI[FOCUS])
-Q = {a: q_value(FOCUS, a, V) for a in ACTS}
+Q = {a: chain.action_values[(FOCUS, a)] for a in ACTS}
 
 # --------------------------------------------------------------------------- #
 # 3. Colours                                                                   #
@@ -102,7 +101,10 @@ def rtxt(r):
 # --------------------------------------------------------------------------- #
 # 4. Steps                                                                     #
 # --------------------------------------------------------------------------- #
-steps = [dict(kind="intro"), dict(kind="goal"), dict(kind="outer")]
+steps = [dict(kind="intro"), dict(kind="goal")]
+steps += [dict(kind=kind, s=s) for kind, s in chain.events
+          if kind in ("terminal", "state") and s != FOCUS]
+steps.append(dict(kind="outer"))
 for a in ACTS:
     steps += [dict(kind="subst", a=a), dict(kind="eval", a=a)]
 steps += [dict(kind="combine"), dict(kind="result")]
@@ -123,7 +125,13 @@ def caption(i):
     if k == "goal":
         return (f"Goal: V\u03c0({FOCUS}) = the expected discounted return when starting in {FOCUS} and "
                 f"following \u03c0. The Bellman equation writes it using the values of the successor "
-                f"states, which we assume are already known (shown under the nodes).")
+                f"states. We must first compute those values, working backwards from the terminal state.")
+    if k == "terminal":
+        return f"{st['s']} is terminal: no rewards follow, so V\u03c0({st['s']}) = 0."
+    if k == "state":
+        s = st["s"]
+        return (f"Compute V\u03c0({s}) using its policy, transition rewards and already computed "
+                f"successor values. This value can now be used by its predecessors.")
     if k == "outer":
         return ("Outer sum: average over the agent's choices. Every action is weighted by how likely "
                 "the policy is to pick it: \u03c0(a|s).")
@@ -133,7 +141,7 @@ def caption(i):
                 f"directly from the highlighted edges.")
     if k == "eval":
         return (f"Evaluate: this is Q({FOCUS},{a}) = {num(Q[a])}, the expected return of action {a}. "
-                f"Note it is a weighted mean: no single run of the MDP ever yields exactly this number.")
+                f"This is an expectation over the possible transitions.")
     if k == "combine":
         return ("Plug the action values back into the outer sum, weighted by the policy "
                 "probabilities.")
@@ -147,6 +155,18 @@ def highlight(i):
     k = st["kind"]
     if k in ("intro", "goal"):
         return None, None
+    if k == "terminal":
+        return set(), {st["s"]}
+    if k == "state":
+        s = st["s"]
+        edges, nodes = set(), {s}
+        for a in PI[s]:
+            for sp, _, _ in T[(s, a)]:
+                nodes.add(sp)
+                edges.add(("det", s, sp))
+                edges.add(("pi", s, a))
+                edges.add(("tr", s, a, sp))
+        return edges, nodes
     edges, nodes = set(), {FOCUS}
 
     def add_action(a):
@@ -226,6 +246,25 @@ def pieces_E(a):
         out += [m(g(p), C_P), m(r"\cdot"), m(num(r + GAMMA * V[sp]))]
     out += [m("="), m(num(Q[a]), C_TXT)]
     return out
+
+
+def pieces_chain(s):
+    out = [m(rf"V^{{\pi}}({s})"), m("=")]
+    for j, (a, policy_prob) in enumerate(PI[s].items()):
+        if j:
+            out.append(m("+"))
+        out += [m(g(policy_prob), C_PI), m(r"\cdot"), m("(")]
+        for k, (sp, p, r) in enumerate(T[(s, a)]):
+            if k:
+                out.append(m("+"))
+            out += [m(g(p), C_P), m(r"\cdot"), m("["), m(g(r), C_R), m("+"),
+                    m(g(GAMMA), C_G), m(r"\cdot"), m(num(V[sp]), C_V), m("]")]
+        out.append(m(")"))
+    return out + [m("="), m(num(V[s]), C_V)]
+
+
+def known_states(i):
+    return {st["s"] for st in steps[:i + 1] if st["kind"] in ("terminal", "state")}
 
 
 ROW_ORDER = ["V"] + [(kind, a) for a in ACTS for kind in ("S", "E")]
@@ -370,9 +409,11 @@ def draw_graph(ax, i):
             if s == FOCUS:
                 label = f"V({s}) = {num(V[s], 3)}" if steps[i]["kind"] == "result" else f"V({s}) = ?"
                 col = C_G if steps[i]["kind"] == "result" else C_GREY
-            else:
+            elif s in known_states(i):
                 label = f"V({s}) = {num(V[s])}"
                 col = C_V
+            else:
+                label, col = f"V({s}) = ?", C_GREY
             ax.text(x, y - 0.85, label, ha="center", va="center", fontsize=11.5,
                     color=col, alpha=alpha, zorder=6)
 
@@ -395,12 +436,23 @@ def draw_panel(ax, i):
         draw_pieces(ax, 0.02, 0.78 - 0.065 * k, line, fs=11.5, gap_px=3)
     ax.plot([0.01, 0.99], [0.60, 0.60], color="#bbb", lw=1, transform=ax.transAxes)
 
-    ax.text(0.01, 0.555, f"Instance for s = {FOCUS}", fontsize=13, fontweight="bold",
+    st = steps[i]
+    target = st.get("s", FOCUS)
+    ax.text(0.01, 0.555, f"Instance for s = {target}", fontsize=13, fontweight="bold",
             color=C_TXT, va="center", transform=ax.transAxes)
 
     if i == 0:
         ax.text(0.02, 0.40, "Press  Next \u25b6  to build the formula\nfor this MDP step by step.",
                 fontsize=12, color=C_GREY, va="center", transform=ax.transAxes)
+        return
+
+    if st["kind"] == "terminal":
+        draw_pieces(ax, 0.015, 0.465,
+                    [m(rf"V^{{\pi}}({target})"), m("="), m("0", C_V),
+                     t("  (terminal: no future rewards)")], fs=14)
+        return
+    if st["kind"] == "state":
+        draw_pieces(ax, 0.015, 0.465, pieces_chain(target), fs=14)
         return
 
     rows, active = rows_at(i)
@@ -415,8 +467,8 @@ def draw_panel(ax, i):
         indent = 0.03 if (isinstance(key, tuple) and key[0] == "E") else 0.015
         draw_pieces(ax, indent, y, rows[key], fs=14)
 
-    known = ", ".join(f"V({s}) = {num(V[s])}" for s in STATES if s != FOCUS)
-    ax.text(0.01, 0.035, f"Successor values assumed known:  {known}", fontsize=10.5,
+    known = ", ".join(f"V({s}) = {num(V[s])}" for s in STATES if s in known_states(i))
+    ax.text(0.01, 0.035, f"Computed successor values:  {known or 'none yet'}", fontsize=10.5,
             color=C_V, va="center", transform=ax.transAxes)
 
 
@@ -475,7 +527,7 @@ def build_figure():
 
 
 if __name__ == "__main__":
-    print("Exact values from policy evaluation:",
+    print("Exact values from backward evaluation:",
           {s: round(v, 4) for s, v in V.items()})
     build_figure()
     plt.show()
